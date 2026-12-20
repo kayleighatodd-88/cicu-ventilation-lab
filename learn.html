@@ -1271,6 +1271,46 @@ const H = {
   helpT: (ctx) => Math.min(H.firstT(ctx, 'rt'), H.firstT(ctx, 'escalate'), H.firstT(ctx, 'emergency'))
 };
 
+/* ---------- figures for the hypoxemia module (drawn here; not reproduced from any source) ---------- */
+function odcFigure() {
+  // Severinghaus curve, shifted by scaling PO2 to a chosen P50 (normal adult P50 ≈ 26.8 mmHg)
+  const W = 440, Hh = 230, x0 = 44, y0 = 196, xw = 280, yh = 176, pmax = 100;
+  const X = (po) => x0 + po / pmax * xw, Y = (s) => y0 - s * yh;
+  const curve = (p50) => { let d = ''; for (let po = 0; po <= pmax; po += 1) { const s = satFromPO2(po * 26.8 / p50); d += (po ? 'L' : 'M') + X(po).toFixed(1) + ' ' + Y(s).toFixed(1); } return d; };
+  const grid = [0, 20, 40, 60, 80, 100].map(v => `<line x1="${X(v)}" y1="${y0}" x2="${X(v)}" y2="${y0 + 4}" stroke="currentColor"/><text x="${X(v)}" y="${y0 + 16}" text-anchor="middle">${v}</text>`).join('') +
+    [0, 0.25, 0.5, 0.75, 1].map(s => `<line x1="${x0 - 4}" y1="${Y(s)}" x2="${x0 + xw}" y2="${Y(s)}" stroke="var(--line)"/><text x="${x0 - 7}" y="${Y(s) + 4}" text-anchor="end">${s * 100}</text>`).join('');
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 ${W} ${Hh + 12}" width="100%" style="max-width:520px;font-size:10px;color:var(--ink2)" role="img" aria-label="Oxygen–hemoglobin dissociation curves: left-shifted (fetal hemoglobin, P50 about 19), normal (P50 about 27) and right-shifted (P50 about 32).">
+    ${grid}
+    <line x1="${x0}" y1="${y0}" x2="${x0 + xw}" y2="${y0}" stroke="currentColor"/><line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y0 - yh}" stroke="currentColor"/>
+    <line x1="${x0}" y1="${Y(0.5)}" x2="${X(32)}" y2="${Y(0.5)}" stroke="currentColor" stroke-dasharray="3 3"/>
+    <path d="${curve(19)}" fill="none" stroke="#005F86" stroke-width="2" stroke-dasharray="6 3"/>
+    <path d="${curve(26.8)}" fill="none" stroke="var(--ink)" stroke-width="2.4"/>
+    <path d="${curve(32)}" fill="none" stroke="#B4452F" stroke-width="2"/>
+    <g transform="translate(${X(47)} ${Y(0.42)})">
+      <line x1="0" y1="0" x2="18" y2="0" stroke="#005F86" stroke-width="2" stroke-dasharray="6 3"/><text x="23" y="3.5" fill="#005F86">Left: fetal Hb, alkalosis, cold, CO</text>
+      <line x1="0" y1="15" x2="18" y2="15" stroke="var(--ink)" stroke-width="2.4"/><text x="23" y="18.5" fill="var(--ink)">Normal adult Hb</text>
+      <line x1="0" y1="30" x2="18" y2="30" stroke="#B4452F" stroke-width="2"/><text x="23" y="33.5" fill="#B4452F">Right: acidosis, ↑CO₂, fever, ↑2,3-DPG</text>
+    </g>
+    <text x="${X(34)}" y="${Y(0.5) + 4}">← P50</text>
+    <text x="${x0 + xw / 2}" y="${y0 + 30}" text-anchor="middle">PO₂ (mmHg)</text>
+    <text transform="translate(11 ${y0 - yh / 2}) rotate(-90)" text-anchor="middle">Hb saturation (%)</text>
+  </svg><figcaption class="muted" style="font-size:12px">Curves drawn by the simulator from the Severinghaus equation it uses for saturation, with P50 set to about 19 (fetal hemoglobin), 27 (normal adult hemoglobin) and 32 mmHg.</figcaption></figure>`;
+}
+function vqFigure() {
+  const unit = (cx, label, sub, airway, flow) => `
+    <g transform="translate(${cx} 0)">
+      <line x1="0" y1="8" x2="0" y2="38" stroke="currentColor" stroke-width="5"/>
+      ${airway ? '' : '<rect x="-9" y="20" width="18" height="9" rx="2" fill="#B4452F"/><text x="13" y="28" fill="#B4452F">blocked</text>'}
+      <circle cx="0" cy="62" r="24" fill="${airway ? 'rgba(0,95,134,.12)' : 'var(--panel2)'}" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M-46 98 Q0 80 46 98" fill="none" stroke="${flow ? '#B4452F' : 'var(--line)'}" stroke-width="7" ${flow ? '' : 'stroke-dasharray="4 4"'}/>
+      <text x="0" y="122" text-anchor="middle" font-weight="700" fill="var(--ink)">${label}</text>
+      <text x="0" y="136" text-anchor="middle">${sub}</text>
+    </g>`;
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 360 146" width="100%" style="max-width:460px;font-size:10px;color:var(--ink2)" role="img" aria-label="Three lung units: shunt with perfusion but no ventilation (V/Q 0), a matched unit (V/Q about 1), and dead space with ventilation but no perfusion (V/Q infinite).">
+    ${unit(62, 'V/Q = 0 (shunt)', 'perfused, not ventilated', false, true)}${unit(180, 'V/Q ≈ 1', 'matched', true, true)}${unit(298, 'V/Q = ∞ (dead space)', 'ventilated, not perfused', true, false)}
+  </svg><figcaption class="muted" style="font-size:12px">Ventilation (airway, top) and perfusion (capillary, bottom). Real lungs hold a spread of units between these extremes.</figcaption></figure>`;
+}
+
 /* =====================================================================
    LEARNING MODULES
    step types: read | demo | task | quiz
@@ -1342,6 +1382,46 @@ const LESSONS = [
     { type: 'quiz', q: 'pH 7.22, PaCO2 62, HCO3 25, BE −1. Interpretation:', o: ['Metabolic acidosis', 'Acute respiratory acidosis', 'Compensated respiratory acidosis', 'Mixed metabolic and respiratory alkalosis'], a: 1, e: 'High CO2 explains the acidemia; HCO3 is near normal (acute).' },
     { type: 'quiz', q: 'pH 7.21, PaCO2 38, HCO3 15, BE −11, lactate 6.5 in a post-op infant with low MAP. Best first response?', o: ['Increase the ventilator rate to drive PaCO2 to 25', 'Treat low cardiac output/oxygen delivery and reassess; ventilation alone will not fix it', 'Increase PEEP to 12', 'No action'], a: 1, e: 'This is metabolic (lactic) acidosis. Address perfusion; consider modest ventilatory compensation only as a bridge.' },
     { type: 'quiz', q: 'In a Glenn patient, EtCO2 is 28 and PaCO2 is 46. Why the gap?', o: ['Analyzer error', 'Only SVC blood reaches the lungs, so many ventilated alveoli are under-perfused (high dead space)', 'Hyperventilation', 'Metabolic alkalosis'], a: 1, e: 'Reduced pulmonary blood flow raises alveolar dead space and widens the PaCO2–EtCO2 gap.' }
+  ] },
+  { id: 'L11', title: 'Hypoxemia and oxygen delivery', steps: [
+    { type: 'read', html: `<p>Three words that are often used loosely:</p><table class="mini"><tr><th>Term</th><th>Meaning</th><th>Examples</th></tr>
+      <tr><td><b>Hypoxemia</b></td><td>Low oxygen in arterial blood (low PaO2 or SaO2)</td><td>Atelectasis, pneumonia, intracardiac right-to-left shunt</td></tr>
+      <tr><td><b>Hypoxia</b></td><td>Too little oxygen reaching or used by tissues</td><td>Hypoxemia, low cardiac output, anemia, carbon monoxide</td></tr>
+      <tr><td><b>Ischemia</b></td><td>Too little blood flow to a tissue</td><td>Low output, arterial obstruction, poor venous drainage</td></tr></table>
+      <p>Tissues care about <b>oxygen delivery</b>, not PaO2 alone:</p>
+      <p style="text-align:center"><b>CaO2 = (1.34 × Hb × SaO2) + (0.003 × PaO2)</b> mL O2/dL<br><b>DO2 = cardiac output × CaO2 × 10</b> mL/min</p>
+      <p>Almost all oxygen rides on hemoglobin; dissolved oxygen (0.003 × PaO2) is small. So a child can have a normal PaO2 and still be hypoxic (low output, anemia, carbon monoxide), and a child with cyanotic heart disease can have SpO2 75–85% with adequate delivery if cardiac output and hemoglobin are good. In the CICU, judge oxygenation together with perfusion: lactate, NIRS, urine output, mixed venous or SVC saturation.</p>` },
+    { type: 'read', html: `<p>There are five mechanisms of hypoxemia. The <b>alveolar–arterial (A–a) gradient</b> separates them.</p>
+      <p style="text-align:center"><b>PAO2 = FiO2 × (Pb − 47) − PaCO2 ÷ 0.8</b><br>A–a gradient = PAO2 − PaO2</p>
+      <p>At sea level on room air: 0.21 × (760 − 47) ≈ 150 mmHg, so with PaCO2 40, PAO2 ≈ 150 − 50 = 100 mmHg. Use your own barometric pressure at altitude. (This simulator assumes sea level.)</p>
+      <table class="mini"><tr><th>Mechanism</th><th>A–a gradient</th><th>Better with more O2?</th><th>CICU example</th></tr>
+      <tr><td>Low inspired O2</td><td>Normal</td><td>Yes</td><td>Altitude; gas supply error</td></tr>
+      <tr><td>Hypoventilation</td><td>Normal</td><td>Yes (but CO2 stays high)</td><td>Over-sedation, low rate after extubation</td></tr>
+      <tr><td>V/Q mismatch</td><td>Raised</td><td>Yes</td><td>Secretions, partial atelectasis, edema</td></tr>
+      <tr><td>Shunt (V/Q = 0)</td><td>Raised</td><td><b>Little</b></td><td>Collapsed lung, mainstem intubation; intracardiac right-to-left shunt</td></tr>
+      <tr><td>Diffusion limitation</td><td>Raised</td><td>Yes</td><td>Uncommon alone in children; interstitial disease</td></tr></table>
+      <p><b>Children are not small adults here.</b> The adult rule of thumb that the normal gradient is about age ÷ 4 + 4 was not derived in children and should not be used for them. In healthy children on room air the gradient is small (roughly 5–15 mmHg), but it widens as FiO2 rises even in normal lungs, so compare gradients at similar FiO2. For a ventilated child, trend the <b>oxygenation index</b> (OI = FiO2 × mean airway pressure × 100 ÷ PaO2) or, without an arterial line, the <b>oxygen saturation index</b> (OSI, using SpO2 ≤ 97%). PALICC-2 uses these to define and grade pediatric ARDS.</p>` },
+    { type: 'read', html: `${vqFigure()}<p><b>V/Q mismatch</b> is the commonest cause in ventilated children: low-V/Q units still get some fresh gas, so raising FiO2 lifts their alveolar PO2 and SpO2 improves. <b>Shunt</b> blood never meets alveolar gas, so extra oxygen barely changes it. Once shunt reaches about 30% of cardiac output, even 100% oxygen raises arterial saturation only a little. Treat shunt by opening lung (PEEP, recruitment, suction, fixing tube position) or by treating its cardiac cause.</p>
+      <p><b>Intracardiac shunt and mixing.</b> In cyanotic heart disease the shunt is in the heart. Arterial saturation then depends on how much blood reaches the lungs (Qp:Qs) and on the <b>mixed venous saturation</b>: low cardiac output, anemia or high oxygen consumption lowers venous saturation and therefore SpO2, even with perfect lungs. A child with a PFO and a pulmonary hypertensive crisis can shunt right-to-left suddenly. Oxygen still matters there as a pulmonary vasodilator, not because it fixes the shunt directly.</p>
+      <p><b>Dead space</b> (V/Q = ∞) mostly raises PaCO2 and widens the PaCO2–EtCO2 gap; it causes little hypoxemia on its own. Low pulmonary blood flow (Glenn, PH, low output) behaves partly like this.</p>` },
+    { type: 'read', html: `${odcFigure()}<p>The curve is S-shaped because the four subunits of hemoglobin bind oxygen cooperatively. The flat top means PaO2 can fall from 100 to about 60 with little change in saturation; on the steep part, a small drop in PaO2 costs a lot of saturation.</p>
+      <p><b>Right shift</b> (acidosis, high CO2, fever, raised 2,3-DPG): hemoglobin gives oxygen up more easily to tissues. <b>Left shift</b> (alkalosis, hypothermia, carbon monoxide, and <b>fetal hemoglobin</b> in young infants): hemoglobin holds on to oxygen, so a given SpO2 means a lower PaO2 and less unloading. Neonates and young infants have mostly fetal hemoglobin, and transfusion with adult blood shifts their curve right.</p>
+      <p><b>Pulse oximetry pitfalls.</b> Accuracy falls in the cyanotic range (below about 80–85%), with poor perfusion and motion, and SpO2 can overestimate SaO2 in patients with darker skin. Carbon monoxide gives a falsely normal SpO2; methemoglobinemia (a risk with inhaled nitric oxide) pulls readings toward about 85%. When the numbers do not fit the patient, send an arterial gas with co-oximetry.</p>
+      <p class="muted" style="font-size:12px">Sources: West JB, Luks AM. <i>West's Respiratory Physiology: The Essentials</i>, 11th ed. Wolters Kluwer; 2021. Levitzky MG. <i>Pulmonary Physiology</i>, 9th ed. McGraw Hill; 2017. Emeriaud G, et al. Second Pediatric Acute Lung Injury Consensus Conference (PALICC-2) executive summary. <i>Pediatr Crit Care Med</i>. 2023;24(2):143–168. Severinghaus JW. Simple, accurate equations for human blood O2 dissociation computations. <i>J Appl Physiol</i>. 1979;46(3):599–602. Sjoding MW, et al. Racial bias in pulse oximetry measurement. <i>N Engl J Med</i>. 2020;383:2477–2478. Text and figures are this lab's own.</p>` },
+    { type: 'demo', html: `<p>This 8 kg infant (biventricular) has <b>extra intrapulmonary shunt</b>. In Controls &gt; Teaching overlays, turn on <b>Show calculations</b>, then obtain an ABG and read the A–a gradient and OI on the Bedside tab.</p><p>Now raise FiO2 from 40% to 80% and wait a minute (Physiology time 4× helps): SpO2 barely moves. Then open Controls &gt; Patient and slide <b>Extra shunt</b> down to 0, and repeat. Compare the response to FiO2 with and without shunt.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_prvc', phys: { shuntExtra: 0.35, sedation: 0.6 }, settings: { fio2: 40 } }) },
+    { type: 'task', html: `<p><b>Exercise.</b> After cardiac surgery this infant has atelectasis and some pulmonary edema, and is on 60% oxygen with SpO2 in the high 80s. Open lung rather than add oxygen: reach <b>SpO2 ≥ 94% with FiO2 ≤ 40%</b>.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_prvc', phys: { atel: 1, edema: 0.4, sedation: 0.7 }, settings: { fio2: 60, peep: 4 } }),
+      check: (a) => a.eng.g.SpO2 >= 94 && a.eng.set.fio2 <= 40,
+      hint: 'Raise PEEP in steps of 1–2 cmH2O (to about 9–10) and wait for SpO2 to respond. Then wean FiO2 toward 40%. Watch blood pressure as PEEP rises.',
+      success: 'Recruiting collapsed lung reduced shunt, so the same SpO2 needs far less oxygen. Reassess compliance and hemodynamics after a PEEP change.' },
+    { type: 'demo', html: `<p>A neonate with <b>shunt-dependent single-ventricle (parallel) circulation</b>. All blood mixes in one ventricle, so SpO2 reflects Qp:Qs and venous saturation, not just the lungs.</p><p>Open Controls &gt; Patient and raise <b>Hemoglobin</b> from 12 to 16: SpO2 rises because venous blood returns with more oxygen. Then obtain an ABG, raise FiO2 to 60%, wait a few minutes and repeat the gas: SpO2 climbs, but lactate rises because pulmonary vascular resistance falls, more of the output goes to the lungs and less to the body. Higher SpO2 is not always better delivery.</p>`,
+      setup: (a) => a.loadCase({ preset: 'neonate', mode: 'simv_pc', phys: { cardiac: 'parallel', hb: 12, sedation: 0.7 }, settings: { fio2: 21 } }) },
+    { type: 'quiz', q: 'A 4-year-old on PS/CPAP is over-sedated after a dose of morphine: PaCO2 70, PaO2 60 on room air. Which mechanism best explains the hypoxemia, and what happens to the A–a gradient?', o: ['Shunt; the gradient is raised', 'Hypoventilation; the gradient is about normal', 'Diffusion limitation; the gradient is raised', 'V/Q mismatch; the gradient is normal'], a: 1, e: 'PAO2 ≈ 150 − 70 ÷ 0.8 ≈ 62, so the A–a gradient is only a few mmHg. Rising alveolar CO2 displaces oxygen. Oxygen corrects the PaO2, but ventilation (less sedation or more support) fixes the cause.' },
+    { type: 'quiz', q: 'An infant on the ventilator has SpO2 84% on FiO2 40%. FiO2 is raised to 100% and SpO2 only reaches 86%. The most likely mechanism is:', o: ['V/Q mismatch', 'Hypoventilation', 'Shunt (lung collapse, mainstem intubation or right-to-left intracardiac shunt)', 'Low inspired oxygen'], a: 2, e: 'Poor response to 100% oxygen is the signature of shunt. Check tube position and breath sounds, look for collapse, and think about intracardiac right-to-left shunting (for example a PFO during a pulmonary hypertensive crisis).' },
+    { type: 'quiz', q: 'Why should the adult formula "normal A–a gradient = age ÷ 4 + 4" not be used in a pediatric CICU patient on FiO2 60%?', o: ['It was derived in adults, and the normal gradient also widens at higher FiO2, so trend OI or OSI instead', 'Children have no A–a gradient', 'The formula only works on 100% oxygen', 'The A–a gradient cannot be calculated in children'], a: 0, e: 'Age-based adult rules do not transfer to infants and children, and the gradient rises with FiO2 even in healthy lungs. OI and OSI combine FiO2, mean airway pressure and oxygenation and are what PALICC-2 uses for pediatric ARDS.' },
+    { type: 'quiz', q: 'A child after a Norwood procedure has SpO2 falling from 80% to 68%. Lungs and ventilator are unchanged; lactate is rising and NIRS is falling. Which is the most likely contributor?', o: ['Low cardiac output lowering mixed venous saturation', 'Hypoventilation', 'Diffusion limitation', 'A left-shifted curve from alkalosis'], a: 0, e: 'In mixing circulations arterial saturation tracks venous saturation. Falling output (or anemia, or rising oxygen consumption) lowers venous saturation and drags SpO2 down. Treat delivery, not just the number.' },
+    { type: 'quiz', q: 'An infant has been on inhaled nitric oxide for several days. SpO2 sits around 85% whatever the FiO2, yet the arterial PaO2 is 110 mmHg. Best next step?', o: ['Raise FiO2 to 100%', 'Send co-oximetry for methemoglobin and review the nitric oxide dose', 'Increase PEEP', 'Accept it: the pulse oximeter is right and the gas is wrong'], a: 1, e: 'A high PaO2 with a stuck SpO2 near 85% suggests methemoglobinemia, a known effect of inhaled nitric oxide. Methemoglobin cannot carry oxygen and left-shifts the curve. Co-oximetry measures it; carbon monoxide causes a similar mismatch but with a falsely normal SpO2.' }
   ] },
   { id: 'L8', title: 'Cardiopulmonary interactions', steps: [
     { type: 'read', html: `<p>Positive pressure raises intrathoracic pressure. That <b>reduces systemic venous return</b> (RV preload), most in hypovolemic patients; <b>reduces LV afterload</b>, which can help a failing LV; and changes <b>PVR</b>, which is lowest near normal lung volume and rises with both atelectasis and overdistension.</p><p><b>Glenn/Fontan:</b> pulmonary blood flow is passive, driven by the gradient from the cavopulmonary pressure to the atrium. High mean airway pressure impedes it — keep PEEP and Pmean low, avoid long Ti, favor spontaneous breathing and early extubation. After a Glenn, mild hypercapnia raises cerebral (SVC) blood flow and pulmonary flow.</p><p><b>PH:</b> alveolar hypoxia, acidosis, hypercapnia, agitation and abnormal lung volume raise PVR; RV failure lowers cardiac output. <b>Parallel circulation:</b> high FiO2 and hypocapnia lower PVR and steal systemic flow (overcirculation): rising SpO2, falling diastolic BP and NIRS, rising lactate.</p>` },
@@ -1555,7 +1635,7 @@ const SCENARIOS = [
 const VARIANT = (typeof window !== 'undefined' && window.CVL_VARIANT) || 'teach';
 const VARIANT_INFO = {
   teach: { title: 'Ventilation Lab: Teach', sub: 'Instructor-led teaching with full control of ventilator and patient. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Teach — CICU Ventilation Lab' },
-  learn: { title: 'Ventilation Lab: Learn', sub: 'Ten self-paced modules on the live simulator. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Learn — CICU Ventilation Lab' },
+  learn: { title: 'Ventilation Lab: Learn', sub: 'Eleven self-paced modules on the live simulator. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Learn — CICU Ventilation Lab' },
   check: { title: 'Ventilation Lab: Check-off', sub: 'Blinded APP competency cases with scoring, instructor validation and transcripts. Independent approximation; not a Getinge product or a medical device.', doc: 'Check-off — CICU Ventilation Lab' }
 };
 /* =====================================================================

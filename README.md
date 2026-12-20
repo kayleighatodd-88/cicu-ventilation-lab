@@ -3,7 +3,7 @@
 Mechanical ventilation simulator for pediatric cardiac ICU education, in three modes:
 
 - **Teach** (`teach.html`): instructor-led, full control of ventilator and patient
-- **Learn** (`learn.html`): ten self-paced modules
+- **Learn** (`learn.html`): eleven self-paced modules
 - **Check-off** (`check.html`): blinded APP competency cases with scoring
 
 Each page is a single self-contained HTML file. Progress is saved in the viewer's browser only.
