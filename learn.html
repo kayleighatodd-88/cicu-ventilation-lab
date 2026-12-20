@@ -1330,6 +1330,18 @@ function vennFigure() {
     ${t(R, 62, 'Hypoxia', 1, '#B4452F')}${t(R, 75, 'without hypoxemia')}${t(R, 108, 'Low output, anemia,')}${t(R, 121, 'CO, cyanide: normal')}${t(R, 134, 'PaO2, but tissues')}${t(R, 147, 'are short of oxygen')}
   </svg></figure>`;
 }
+function airwayFigure() {
+  // generations 0–23 along a bar, shaded by zone (drawn here; layout after a chart by anesthesia.and.me)
+  const x0 = 34, w = 384, gx = (g) => x0 + g / 24 * w;
+  const band = (a, b, fill, label, sub, ink) => `<rect x="${gx(a)}" y="40" width="${gx(b) - gx(a)}" height="34" fill="${fill}" stroke="var(--line)"/><text x="${(gx(a) + gx(b)) / 2}" y="22" text-anchor="middle" font-weight="700" fill="${ink}">${label}</text><text x="${(gx(a) + gx(b)) / 2}" y="34" text-anchor="middle">${sub}</text>`;
+  const ticks = [0, 1, 5, 16, 17, 20, 23].map(g => `<line x1="${gx(g)}" y1="74" x2="${gx(g)}" y2="80" stroke="currentColor"/><text x="${gx(g)}" y="91" text-anchor="middle">${g}</text>`).join('');
+  const names = [[0.5, 'Trachea'], [3, 'Bronchi'], [10.5, 'Bronchioles → terminal'], [18.5, 'Resp. bronch.'], [21.5, 'Ducts'], [23.5, 'Sacs']].map(([g, n]) => `<text x="${gx(g)}" y="61" text-anchor="middle" fill="var(--ink)">${n}</text>`).join('');
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 440 112" width="100%" style="max-width:540px;font-size:10px;color:var(--ink2)" role="img" aria-label="Airway generations 0 to 23: conducting zone from the trachea (0) to the terminal bronchioles (16), then the respiratory zone of respiratory bronchioles (17 to 19), alveolar ducts (20 to 22) and alveolar sacs (23).">
+    ${band(0, 17, 'rgba(0,95,134,.10)', 'Conducting zone', 'no gas exchange = anatomic dead space', '#005F86')}
+    ${band(17, 24, 'rgba(63,122,46,.14)', 'Respiratory zone', 'gas exchange', '#3F7A2E')}
+    ${names}${ticks}<text x="${x0 + w / 2}" y="106" text-anchor="middle">Airway generation (each division doubles the number of airways)</text>
+  </svg></figure>`;
+}
 function vqFigure() {
   const unit = (cx, label, sub, airway, flow) => `
     <g transform="translate(${cx} 0)">
@@ -1352,11 +1364,24 @@ function vqFigure() {
 const LESSONS = [
   { id: 'L1', title: 'Mechanical ventilation fundamentals', steps: [
     { type: 'read', html: `<p><b>Oxygenation</b> and <b>ventilation</b> are separate problems with separate levers. Oxygenation depends mainly on FiO2 and mean airway pressure (PEEP, inspiratory pressure and time), which keep alveoli open for gas exchange. Ventilation — CO2 removal — depends on <b>alveolar minute ventilation</b>: (VT − dead space) × respiratory rate.</p><p>Minute ventilation (MV) = VT × RR. Because dead space is a fixed volume per breath, shrinking VT reduces alveolar ventilation more than the MV number suggests. Infants with apparatus dead space (flow sensor, Y-piece) are especially sensitive to this.</p><p>Inspiratory time (Ti) sets how long each breath lasts; with a set rate, it also sets the expiratory time left over.</p>` },
+    { type: 'read', html: `<p><b>Where dead space comes from: airway zones.</b> Each airway divides about 23 times between the trachea and the alveoli.</p>${airwayFigure()}
+      <table class="mini"><tr><th>Zone</th><th>Airways (generation)</th><th>Cilia</th><th>Smooth muscle</th><th>Cartilage</th></tr>
+      <tr><td rowspan="3"><b>Conducting</b><br>warms, humidifies and filters; no gas exchange</td><td>Trachea (0)</td><td>Yes</td><td>Yes</td><td>Yes (C-shaped rings)</td></tr>
+      <tr><td>Bronchi (1–4)</td><td>Yes</td><td>Yes</td><td>Some (plates)</td></tr>
+      <tr><td>Bronchioles to terminal bronchioles (5–16)</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><td><b>Transition</b></td><td>Terminal → respiratory bronchioles (16–17)</td><td colspan="3">Anatomic dead space ends at the terminal bronchioles</td></tr>
+      <tr><td rowspan="3"><b>Respiratory</b><br>gas exchange</td><td>Respiratory bronchioles (17–19)</td><td>Some</td><td>Some</td><td>No</td></tr>
+      <tr><td>Alveolar ducts (20–22)</td><td>No</td><td>Some</td><td>No</td></tr>
+      <tr><td>Alveolar sacs (23)</td><td>No</td><td>No</td><td>No</td></tr></table>
+      <p><b>Why it matters on the ventilator.</b> Every breath first fills the conducting airways (anatomic dead space, roughly 1.5–2 mL/kg at any age), plus the ETT, flow sensor and Y-piece (apparatus dead space). Bronchospasm acts on the smooth muscle of the conducting airways, which is why it raises resistance and traps gas. An ETT bypasses the nose and upper airway and slows ciliary clearance, so inspired gas must be humidified and secretions suctioned.</p>
+      <p><b>In infants and children:</b> the airways are narrow, and resistance rises steeply as radius falls (about 1/r⁴ for smooth flow), so a little edema or secretion matters far more than in an adult. Soft cartilage makes tracheomalacia and bronchomalacia common, especially when enlarged vessels or a vascular ring compress the airway in congenital heart disease. Alveoli keep multiplying after birth, mostly over the first 2–3 years and more slowly into later childhood. Collateral channels between alveoli are few in infancy, so a blocked airway quickly leads to collapse of the lung beyond it.</p>
+      <p class="muted" style="font-size:12px">Zone layout adapted from an "Airway zones" chart by anesthesia.and.me (Instagram); generations per Weibel's model. Text and figure are this lab's own.</p>` },
     { type: 'demo', html: `<p>An 8 kg infant is on SIMV (PC) + PS. Watch the right-hand numeric column: Ppeak, PEEP, VTe and MVe. On the monitor, compare EtCO2 with the ABG PaCO2.</p><p>Try lowering the respiratory rate to 12, then obtain an ABG after about a minute (Physiology time 4× speeds this up). Then restore the rate.</p>`, setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_pc', phys: { sedation: 0.85 }, settings: { pc: 17, rate: 24 } }) },
     { type: 'task', html: `<p><b>Exercise.</b> This infant is hypercapnic. Raise alveolar ventilation <i>without</i> touching FiO2: get minute ventilation (MVe) to at least 1.6 L/min while keeping VTe ≤ 9 mL/kg.</p>`,
       setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_pc', phys: { sedation: 0.9, Cfactor: 0.9 }, settings: { pc: 15, rate: 16 } }),
       check: (a) => H.m(a).MVe >= 1.6 && H.vtkg(a) <= 9 && a.eng.set.fio2 === a.caseStart.settings.fio2,
       hint: 'Increase the SIMV rate or the PC above PEEP (or both). Leave O₂ alone — it does not change CO2 removal.', success: 'Minute ventilation is higher. PaCO2 will now fall over several minutes; EtCO2 responds first.' },
+    { type: 'quiz', q: 'Where does anatomic dead space end?', o: ['At the carina', 'At the terminal bronchioles, the last purely conducting airways', 'At the alveolar ducts', 'At the alveolar sacs'], a: 1, e: 'Generations 0–16 conduct gas without exchanging it. Gas exchange starts with the respiratory bronchioles (17–19). The ETT and circuit add apparatus dead space on top of this.' },
     { type: 'quiz', q: 'Which change most directly improves CO2 elimination?', o: ['Increase FiO2', 'Increase PEEP', 'Increase alveolar minute ventilation (rate or VT)', 'Increase rise time'], a: 2, e: 'CO2 removal follows alveolar ventilation. FiO2 and PEEP act on oxygenation (PEEP can improve or worsen ventilation depending on recruitment and overdistension).' },
     { type: 'quiz', q: 'An infant has VT 24 mL and RR 40 (MV 0.96 L/min). Dead space is 12 mL. If VT falls to 16 mL and RR rises to 60, MV is still 0.96 L/min. Alveolar ventilation:', o: ['Is unchanged', 'Falls by about a third', 'Rises', 'Cannot change if MV is constant'], a: 1, e: '(24−12)×40 = 480 mL/min vs (16−12)×60 = 240 mL/min — alveolar ventilation halves. Rapid shallow breathing wastes ventilation on dead space.' }
   ] },
