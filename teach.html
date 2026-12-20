@@ -1296,6 +1296,40 @@ function odcFigure() {
     <text transform="translate(11 ${y0 - yh / 2}) rotate(-90)" text-anchor="middle">Hb saturation (%)</text>
   </svg><figcaption class="muted" style="font-size:12px">Curves drawn by the simulator from the Severinghaus equation it uses for saturation, with P50 set to about 19 (fetal hemoglobin), 27 (normal adult hemoglobin) and 32 mmHg.</figcaption></figure>`;
 }
+function contentFigure() {
+  // O2 content vs PO2 (CaO2 = 1.34 × Hb × SaO2 + 0.003 × PO2). Approximate teaching curves.
+  const W = 440, x0 = 44, y0 = 186, xw = 280, yh = 166, pmax = 100, cmax = 20;
+  const X = (po) => x0 + po / pmax * xw, Y = (c) => y0 - c / cmax * yh;
+  const path = (fn) => { let d = ''; for (let po = 0; po <= pmax; po += 1) d += (po ? 'L' : 'M') + X(po).toFixed(1) + ' ' + Y(fn(po)).toFixed(1); return d; };
+  const norm = (po) => 1.34 * 14 * satFromPO2(po) + 0.003 * po;
+  const anem = (po) => 1.34 * 7 * satFromPO2(po) + 0.003 * po;
+  const co = (po) => 1.34 * 14 * 0.5 * satFromPO2(po * 26.8 / 14) + 0.003 * po; // half the Hb blocked, remaining sites left-shifted
+  const ax = [0, 20, 40, 60, 80, 100].map(v => `<line x1="${X(v)}" y1="${y0}" x2="${X(v)}" y2="${y0 + 4}" stroke="currentColor"/><text x="${X(v)}" y="${y0 + 16}" text-anchor="middle">${v}</text>`).join('') +
+    [0, 5, 10, 15, 20].map(c => `<line x1="${x0 - 4}" y1="${Y(c)}" x2="${x0 + xw}" y2="${Y(c)}" stroke="var(--line)"/><text x="${x0 - 7}" y="${Y(c) + 4}" text-anchor="end">${c}</text>`).join('');
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 ${W} 232" width="100%" style="max-width:520px;font-size:10px;color:var(--ink2)" role="img" aria-label="Oxygen content against PO2 for normal blood (Hb 14), anemia (Hb 7) and 50% carboxyhemoglobin. Anemia and carbon monoxide both halve the plateau; carbon monoxide also shifts the curve left.">
+    ${ax}<line x1="${x0}" y1="${y0}" x2="${x0 + xw}" y2="${y0}" stroke="currentColor"/><line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y0 - yh}" stroke="currentColor"/>
+    <path d="${path(norm)}" fill="none" stroke="var(--ink)" stroke-width="2.4"/>
+    <path d="${path(anem)}" fill="none" stroke="#B4452F" stroke-width="2"/>
+    <path d="${path(co)}" fill="none" stroke="#005F86" stroke-width="2" stroke-dasharray="6 3"/>
+    <g transform="translate(${X(47)} ${Y(4.6)})">
+      <line x1="0" y1="0" x2="18" y2="0" stroke="var(--ink)" stroke-width="2.4"/><text x="23" y="3.5" fill="var(--ink)">Normal blood (Hb 14 g/dL)</text>
+      <line x1="0" y1="15" x2="18" y2="15" stroke="#B4452F" stroke-width="2"/><text x="23" y="18.5" fill="#B4452F">Anemia (Hb 7 g/dL)</text>
+      <line x1="0" y1="30" x2="18" y2="30" stroke="#005F86" stroke-width="2" stroke-dasharray="6 3"/><text x="23" y="33.5" fill="#005F86">50% carboxyhemoglobin (Hb 14)</text>
+    </g>
+    <text x="${x0 + xw / 2}" y="${y0 + 30}" text-anchor="middle">PO₂ (mmHg)</text>
+    <text transform="translate(11 ${y0 - yh / 2}) rotate(-90)" text-anchor="middle">O₂ content (mL/dL)</text>
+  </svg><figcaption class="muted" style="font-size:12px">Approximate curves drawn by the simulator. PaO2 and SaO2 are normal in both anemia and carbon monoxide poisoning; content is what falls. Carbon monoxide also shifts the curve left, so tissues must fall to a lower PO2 before oxygen is released.</figcaption></figure>`;
+}
+function vennFigure() {
+  const L = 95, M = 220, R = 345, t = (x, y, s, w, c) => `<text x="${x}" y="${y}" text-anchor="middle"${w ? ' font-weight="700"' : ''}${c ? ` fill="${c}"` : ''}>${s}</text>`;
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 440 240" width="100%" style="max-width:520px;font-size:10.5px;color:var(--ink2)" role="img" aria-label="Overlapping circles: hypoxemia without hypoxia, hypoxemic hypoxia in the overlap, and hypoxia without hypoxemia.">
+    <circle cx="145" cy="120" r="110" fill="rgba(0,95,134,.10)" stroke="#005F86" stroke-width="1.5"/>
+    <circle cx="295" cy="120" r="110" fill="rgba(180,69,47,.08)" stroke="#B4452F" stroke-width="1.5"/>
+    ${t(L, 62, 'Hypoxemia', 1, '#005F86')}${t(L, 75, 'without hypoxia')}${t(L, 108, 'Compensated: higher')}${t(L, 121, 'output and Hb keep')}${t(L, 134, 'delivery adequate')}${t(L, 147, '(e.g. a well Glenn)')}
+    ${t(M, 95, 'Hypoxemic', 1, 'var(--ink)')}${t(M, 108, 'hypoxia', 1, 'var(--ink)')}${t(M, 128, 'Low PaO2')}${t(M, 141, 'causes')}${t(M, 154, 'tissue')}${t(M, 167, 'hypoxia')}
+    ${t(R, 62, 'Hypoxia', 1, '#B4452F')}${t(R, 75, 'without hypoxemia')}${t(R, 108, 'Low output, anemia,')}${t(R, 121, 'CO, cyanide: normal')}${t(R, 134, 'PaO2, but tissues')}${t(R, 147, 'are short of oxygen')}
+  </svg></figure>`;
+}
 function vqFigure() {
   const unit = (cx, label, sub, airway, flow) => `
     <g transform="translate(${cx} 0)">
@@ -1389,8 +1423,15 @@ const LESSONS = [
       <tr><td><b>Hypoxia</b></td><td>Too little oxygen reaching or used by tissues</td><td>Hypoxemia, low cardiac output, anemia, carbon monoxide</td></tr>
       <tr><td><b>Ischemia</b></td><td>Too little blood flow to a tissue</td><td>Low output, arterial obstruction, poor venous drainage</td></tr></table>
       <p>Tissues care about <b>oxygen delivery</b>, not PaO2 alone:</p>
-      <p style="text-align:center"><b>CaO2 = (1.34 × Hb × SaO2) + (0.003 × PaO2)</b> mL O2/dL<br><b>DO2 = cardiac output × CaO2 × 10</b> mL/min</p>
+      <p style="text-align:center"><b>CaO2 = (1.34 × Hb × SaO2) + (0.003 × PaO2)</b> mL O2/dL<br><b>DO2 = cardiac output × CaO2 × 10</b> mL/min</p>${contentFigure()}
       <p>Almost all oxygen rides on hemoglobin; dissolved oxygen (0.003 × PaO2) is small. So a child can have a normal PaO2 and still be hypoxic (low output, anemia, carbon monoxide), and a child with cyanotic heart disease can have SpO2 75–85% with adequate delivery if cardiac output and hemoglobin are good. In the CICU, judge oxygenation together with perfusion: lactate, NIRS, urine output, mixed venous or SVC saturation.</p>` },
+    { type: 'read', html: `${vennFigure()}<p>Hypoxemia and hypoxia overlap but are not the same. Five types of tissue hypoxia:</p><table class="mini"><tr><th>Type</th><th>Problem</th><th>CICU examples</th></tr>
+      <tr><td><b>Hypoxemic</b></td><td>Low arterial PO2</td><td>Atelectasis, V/Q mismatch, intracardiac right-to-left shunt, hypoventilation</td></tr>
+      <tr><td><b>Stagnant (circulatory)</b></td><td>Too little blood flow</td><td>Low cardiac output after bypass, tamponade, arrhythmia, systemic steal in parallel circulation</td></tr>
+      <tr><td><b>Anemic</b></td><td>Too little working hemoglobin</td><td>Bleeding, hemodilution, methemoglobinemia</td></tr>
+      <tr><td><b>Histotoxic</b></td><td>Cells cannot use oxygen</td><td>Cyanide (high-dose or prolonged nitroprusside): venous saturation stays high while lactate rises</td></tr>
+      <tr><td><b>Oxygen affinity</b></td><td>Hemoglobin will not release oxygen</td><td>Carbon monoxide, methemoglobin, marked alkalosis</td></tr></table>
+      <p><b>What is a "normal" PaO2?</b> Published cutoffs such as 80–100 mmHg are for adults on room air. Healthy newborns run lower in the first days, and children with cyanotic heart disease have a target set for their circulation (often SpO2 75–85% for single-ventricle physiology). Use the SpO2 and PaO2 goals in each patient's plan, not one number.</p>` },
     { type: 'read', html: `<p>There are five mechanisms of hypoxemia. The <b>alveolar–arterial (A–a) gradient</b> separates them.</p>
       <p style="text-align:center"><b>PAO2 = FiO2 × (Pb − 47) − PaCO2 ÷ 0.8</b><br>A–a gradient = PAO2 − PaO2</p>
       <p>At sea level on room air: 0.21 × (760 − 47) ≈ 150 mmHg, so with PaCO2 40, PAO2 ≈ 150 − 50 = 100 mmHg. Use your own barometric pressure at altitude. (This simulator assumes sea level.)</p>
@@ -1421,6 +1462,7 @@ const LESSONS = [
     { type: 'quiz', q: 'An infant on the ventilator has SpO2 84% on FiO2 40%. FiO2 is raised to 100% and SpO2 only reaches 86%. The most likely mechanism is:', o: ['V/Q mismatch', 'Hypoventilation', 'Shunt (lung collapse, mainstem intubation or right-to-left intracardiac shunt)', 'Low inspired oxygen'], a: 2, e: 'Poor response to 100% oxygen is the signature of shunt. Check tube position and breath sounds, look for collapse, and think about intracardiac right-to-left shunting (for example a PFO during a pulmonary hypertensive crisis).' },
     { type: 'quiz', q: 'Why should the adult formula "normal A–a gradient = age ÷ 4 + 4" not be used in a pediatric CICU patient on FiO2 60%?', o: ['It was derived in adults, and the normal gradient also widens at higher FiO2, so trend OI or OSI instead', 'Children have no A–a gradient', 'The formula only works on 100% oxygen', 'The A–a gradient cannot be calculated in children'], a: 0, e: 'Age-based adult rules do not transfer to infants and children, and the gradient rises with FiO2 even in healthy lungs. OI and OSI combine FiO2, mean airway pressure and oxygenation and are what PALICC-2 uses for pediatric ARDS.' },
     { type: 'quiz', q: 'A child after a Norwood procedure has SpO2 falling from 80% to 68%. Lungs and ventilator are unchanged; lactate is rising and NIRS is falling. Which is the most likely contributor?', o: ['Low cardiac output lowering mixed venous saturation', 'Hypoventilation', 'Diffusion limitation', 'A left-shifted curve from alkalosis'], a: 0, e: 'In mixing circulations arterial saturation tracks venous saturation. Falling output (or anemia, or rising oxygen consumption) lowers venous saturation and drags SpO2 down. Treat delivery, not just the number.' },
+    { type: 'quiz', q: 'An infant on a nitroprusside infusion for 3 days has a rising lactate. SpO2 is 98%, cardiac output looks adequate, and the SVC saturation has risen from 65% to 85%. Which type of hypoxia fits best?', o: ['Hypoxemic', 'Stagnant (circulatory)', 'Histotoxic', 'Anemic'], a: 2, e: 'Oxygen is delivered but not used, so venous saturation rises while lactate climbs. Nitroprusside releases cyanide, which blocks cellular respiration. Stop or reduce the infusion and get help with treatment.' },
     { type: 'quiz', q: 'An infant has been on inhaled nitric oxide for several days. SpO2 sits around 85% whatever the FiO2, yet the arterial PaO2 is 110 mmHg. Best next step?', o: ['Raise FiO2 to 100%', 'Send co-oximetry for methemoglobin and review the nitric oxide dose', 'Increase PEEP', 'Accept it: the pulse oximeter is right and the gas is wrong'], a: 1, e: 'A high PaO2 with a stuck SpO2 near 85% suggests methemoglobinemia, a known effect of inhaled nitric oxide. Methemoglobin cannot carry oxygen and left-shifts the curve. Co-oximetry measures it; carbon monoxide causes a similar mismatch but with a falsely normal SpO2.' }
   ] },
   { id: 'L8', title: 'Cardiopulmonary interactions', steps: [
