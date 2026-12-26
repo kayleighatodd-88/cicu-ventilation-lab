@@ -476,7 +476,7 @@ function defaultPhys(presetKey) {
     cardiac: 'biv', pfo: false, fen: 0.12, hb: P.hb, hco3Base: 24,
     obstruction: 0, obstructionType: 'secretions', disconnected: false, extubated: false, mainstem: false, ptx: 0,
     ediCatheter: false, ediPos: 0, stim: 0, ino: false, inotrope: 0, bagging: false,
-    artDamp: 'normal', tr: 0, tamp: 0, rhythm: 'sinus'
+    artDamp: 'normal', tr: 0, tamp: 0, rhythm: 'sinus', revTrig: 0
   };
 }
 
@@ -542,7 +542,8 @@ class Engine {
     this.hold = null; this.holdReq = null; this.holdResult = null; this.boostEnd = null;
     this.dispVol = 0; this.pawWin = []; this.PmeanAvg = this.set.peep + 3; this.pawAcc = 0; this.pawN = 0;
     this.seed = (cfg.seed || 20261105) >>> 0;
-    this.neural = { start: -0.3, period: 60 / P.rr, ti: P.tiN, pmax: 0, apneic: false, starts: 0, expAtOnset: true };
+    this.neural = { start: -0.3, period: 60 / P.rr, ti: P.tiN, pmax: 0, apneic: false, starts: 0, expAtOnset: true, rev: false };
+    this.revAt = null;
     this.missed = 0; this.annots = []; this.events = []; this.slowAcc = 0; this.sampleAcc = 0;
     this.co2Wave = 0; this.expVolSince = 0; this.bag = { last: -9, active: false };
     this.trendAcc = 0; this.trends = []; this.lowSatTime = 0; this.spontFraction = 0; this.wob = 0;
@@ -598,6 +599,14 @@ class Engine {
   neuralStep(dt) {
     const n = this.neural, P = this.P;
     let tn = this.t - n.start;
+    if (this.revAt != null && this.t >= this.revAt) { // reverse triggering: a machine breath entrains a diaphragm contraction
+      this.revAt = null;
+      if (n.pmax < 1.5) { // only while the patient's own drive is quiet
+        n.pmax = 9 * clamp(1 + 0.15 * this.gauss(), 0.7, 1.4) * (1 - clamp(this.phys.weak || 0, 0, 0.9));
+        n.ti = P.tiN * 1.1; n.period = n.ti * 1.8; n.start = this.t; n.starts = 0; n.expAtOnset = false; n.rev = true; tn = 0;
+        this.annot('reverse', this.t);
+      }
+    }
     if (tn >= n.period) {
       if (n.pmax > 1.5 && n.expAtOnset && n.starts === 0 && !this.phys.bagging && !this.phys.disconnected) { this.missed++; this.annot('missed', n.start); }
       if (n.starts >= 2) this.annot('double', n.start);
@@ -610,7 +619,7 @@ class Engine {
       const rr = P.rr * rrScale * (this.phys.rrMult || 1);
       n.period = (60 / rr) * clamp(1 + 0.14 * this.gauss() + 0.04 * Math.sin(this.t * 0.37), 0.65, 1.45) * (sigh ? 1.3 : 1);
       n.ti = Math.min(P.tiN * clamp(1 + 0.12 * this.gauss(), 0.7, 1.35) * (sigh ? 1.35 : 1), n.period * 0.5);
-      n.start = this.t; n.starts = 0; n.expAtOnset = this.phase === 'exp'; tn = 0;
+      n.start = this.t; n.starts = 0; n.expAtOnset = this.phase === 'exp'; n.rev = false; tn = 0;
     }
     let pm = 0;
     if (n.pmax > 0) {
@@ -814,13 +823,24 @@ class Engine {
     this.cur.ov = kind === 'bag' || kind === 'nava' ? 0 : Math.min(1.2, Math.abs(this.gauss()) * (kind === 'ps' || kind === 'vs' || kind === 'bps' ? 0.6 : 0.35));
     this.phase = 'insp'; this.dispVol = 0; this.lastAnyBreath = this.t;
     if (kind !== 'bag') { if (triggered) { const n = this.neural; if (this.t - n.start < n.ti + 0.25) n.starts++; } }
-    if (triggered && this.annots) this.annot('trig', this.t);
+    if (triggered && this.annots) {
+      const n = this.neural, eff = n.pmax > 0 && this.t - n.start < n.ti * 1.45;
+      this.annot('trig', this.t);
+      if (n.rev && eff) this.annot('stack', this.t); // reverse-triggered effort outlasts the machine breath and pulls in a second one
+      else if (!eff && kind !== 'nava') this.annot('auto', this.t); // triggered with no patient effort behind it
+      this.cur.effEnd = eff ? n.start + n.ti : null;
+    }
+    if (mand && !triggered && this.phys.revTrig > 0 && this.rng() < this.phys.revTrig) this.revAt = this.t + (0.4 + 0.45 * this.rng()) * (ti || 0.6);
     this.expVolSince = 0;
   }
 
   endInsp(reason) {
     const b = this.cur; if (!b) return;
     b.tiAct = this.t - b.start; b.endInspQ = this.Qmeas; b.cycledBy = reason; b.pawEndInsp = this.Paw;
+    if (b.effEnd != null) { // compare the end of the machine breath with the end of the patient's effort
+      const n = this.neural, off = this.t - b.effEnd;
+      if (off < -0.4 * n.ti) this.annot('early', this.t); else if (off > 0.8 * n.ti) this.annot('late', this.t);
+    }
     if (this.holdReq === 'insp' && !b.triggeredHoldSkip) { this.startHold('insp'); return; }
     this.phase = 'exp'; this.expStart = this.t; this.ediExpMin = 99;
   }
@@ -1268,6 +1288,8 @@ const H = {
   abgAfterChange: (ctx) => { const tc = H.firstChangeT(ctx); return ctx.abgs.some(a => a.ct > tc + 20); },
   teamReq: (ctx, what) => ctx.log.some(x => x.id === 'team' && x.detail === what),
   help: (ctx) => ctx.log.some(x => x.id === 'rt' || x.id === 'escalate' || x.id === 'emergency'),
+  // dyssynchrony events of the given kinds in the last `win` seconds; Infinity until that much time has run
+  dys: (a, kinds, win) => { const e = a.eng; return a.lesson && e.t - a.lesson.t0 < win ? (kinds[0] === 'trig' ? 0 : Infinity) : e.annots.filter(x => kinds.includes(x.kind) && x.t > e.t - win).length; },
   helpT: (ctx) => Math.min(H.firstT(ctx, 'rt'), H.firstT(ctx, 'escalate'), H.firstT(ctx, 'emergency'))
 };
 
@@ -1352,6 +1374,24 @@ function ieFigure() {
       <text x="425" y="${y + 17}" text-anchor="end" font-weight="700" fill="${te < 1 ? '#B4452F' : 'var(--ink)'}" font-size="13">1:${ie.toFixed(1)}</text>`; };
   return `<figure style="margin:8px 0"><svg viewBox="0 0 430 136" width="100%" style="max-width:520px;font-size:10.5px;color:var(--ink2)" role="img" aria-label="With inspiratory time fixed at 0.6 seconds: at 20 breaths per minute expiration lasts 2.4 seconds (I:E 1:4); at 30, 1.4 seconds (1:2.3); at 50, 0.6 seconds (1:1).">
     ${rows.map(bar).join('')}</svg><figcaption class="muted" style="font-size:12px">Inspiratory time stays 0.6 s (blue); expiratory time (gold, red when under 1 s) is whatever the rate leaves.</figcaption></figure>`;
+}
+function dysFigure() {
+  // timing of patient effort (pink) against the machine breath (gold), one row per pattern: [name, efforts, breaths]
+  const rows = [
+    ['Matched', [[20, 60]], [[24, 62]]],
+    ['Missed effort', [[20, 60], [150, 60]], [[24, 62]]],
+    ['Double triggering', [[20, 100]], [[24, 38], [74, 38]]],
+    ['Reverse triggering', [[52, 70]], [[20, 62], [92, 50]]],
+    ['Early cycling', [[20, 80]], [[24, 38]]],
+    ['Late cycling', [[20, 50]], [[24, 120]]],
+    ['Auto-triggering', [], [[20, 46], [86, 46], [152, 46]]]
+  ];
+  const x0 = 124, h = 34;
+  const hump = (x, w, y) => `<path d="M${x0 + x} ${y} Q${x0 + x + w / 2} ${y - 22} ${x0 + x + w} ${y}" fill="rgba(200,70,130,.22)" stroke="#B83A78" stroke-width="1.8"/>`;
+  const row = (r, i) => { const y = 14 + i * h; return `<text x="6" y="${y + 13}" font-weight="700" fill="var(--ink)" font-size="12">${r[0]}</text>
+    ${r[2].map(([x, w]) => `<rect x="${x0 + x}" y="${y + 14}" width="${w}" height="8" rx="2" fill="#D9A02B"/>`).join('')}${r[1].map(([x, w]) => hump(x, w, y + 11)).join('')}<line x1="${x0}" y1="${y + 26}" x2="${x0 + 236}" y2="${y + 26}" stroke="var(--line)"/>`; };
+  return `<figure style="margin:8px 0"><svg viewBox="0 0 370 262" width="100%" style="max-width:480px" role="img" aria-label="Patient effort against machine breath. Matched: they start and end together. Missed effort: an effort with no breath. Double triggering: one long effort, two breaths. Reverse triggering: the effort starts after the machine breath and can pull in a second breath. Early cycling: the breath ends before the effort. Late cycling: the breath runs on after the effort. Auto-triggering: breaths with no effort.">
+    ${rows.map(row).join('')}</svg><figcaption class="muted" style="font-size:12px">Pink curve: patient effort. Gold bar: machine breath. Timing is schematic.</figcaption></figure>`;
 }
 function vqFigure() {
   const unit = (cx, label, sub, airway, flow) => `
@@ -1454,6 +1494,54 @@ const LESSONS = [
     { type: 'quiz', q: 'Now: expiratory flow does not reach zero before the next mandatory breath. This indicates…', setup: (a) => a.loadCase({ preset: 'child', mode: 'simv_pc', phys: { Rfactor: 3.5, sedation: 0.95 }, settings: { rate: 32, ti: 1.0, pc: 20 } }), o: ['Leak', 'Incomplete exhalation with auto-PEEP', 'Low compliance', 'Over-sensitive trigger'], a: 1, e: 'Lengthen expiratory time (lower rate, shorter Ti) and treat resistance. An expiratory hold measures total PEEP.' },
     { type: 'quiz', q: 'Now: the patient\'s effort (watch the flow trace in expiration) produces small inspiratory deflections that are not followed by a breath. Most likely?', setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_prvc', phys: { drive: 0.75, sedation: 0.05 }, settings: { trig: 2.0 } }), o: ['Missed (ineffective) triggering', 'Auto-triggering', 'Leak', 'Pneumothorax'], a: 0, e: 'The trigger is too insensitive for this patient (or auto-PEEP must be overcome first). Reduce trigger flow; consider NAVA.' },
     { type: 'quiz', q: 'A 2-year-old with status asthmaticus: rate 30, I:E 1:1.5, pH 7.18, PaCO2 85, SpO2 93%, blood pressure steady. Expiratory flow never returns to zero. Best change?', o: ['Rate up to 40', 'Rate down and expiratory time longer, accepting CO2 while pH is about 7.2 or more', 'PEEP up to 12', 'FiO2 to 100%'], a: 1, e: 'The CO2 is high because gas is trapped, not because the rate is too low. A faster rate shortens exhalation and worsens trapping. Slow down, lengthen expiration, treat the bronchospasm, and judge the pH.' }
+  ] },
+  { id: 'L12', title: 'Patient–ventilator dyssynchrony', steps: [
+    { type: 'read', html: `<p><b>By the end of this module</b> you can look at a child who seems to be "fighting the ventilator", name the mismatch from the waveform, and choose a first response that fits the cause.</p>
+      <p><b>Dyssynchrony</b> means the ventilator's breath and the child's effort do not line up. Ask three questions, in order:</p>
+      <ol><li><b>Does every effort get a breath?</b> If not: missed efforts.</li><li><b>Does every breath have an effort behind it, and only one breath per effort?</b> If not: auto-triggering, double triggering or reverse triggering. (A set mandatory breath with no effort is normal.)</li><li><b>Do they end together?</b> If not: early or late cycling.</li></ol>${dysFigure()}
+      <p>It is common. In one study of 45 ventilated children, about 33% of breaths were asynchronous and every child had some; missed efforts made up 68% of the events and late cycling 19% (<a href="https://doi.org/10.1097/PCC.0000000000000669" target="_blank" rel="noopener">Blokpoel 2016</a>, found through PubMed). Some mismatch is expected. Act when it is frequent, when the child is distressed, or when breaths stack.</p>` },
+    { type: 'demo', ov: { annotate: true, pmus: true }, html: `<p><b>Worked example: missed efforts.</b> The dashed pink line on the pressure trace is the child's own effort. You will not have it at the bedside, so use it here to learn what the other traces look like.</p>
+      <ol><li><b>Find an effort with no breath.</b> The pink line rises, but pressure stays at PEEP. It is labelled "missed effort".</li><li><b>Find its footprint.</b> Look straight down at the green flow trace: a small upward notch during expiration.</li><li><b>Check the child.</b> Count chest movements for 30 seconds. If the child breathes faster than the ventilator counts, efforts are being missed.</li><li><b>Name the cause.</b> The trigger is set at 3 L/min. This infant cannot pull that much flow.</li></ol>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_prvc', phys: { drive: 0.4, sedation: 0.1 }, settings: { trig: 3 } }) },
+    { type: 'task', ov: { annotate: true, pmus: true }, html: `<p><b>Exercise 1.</b> Same infant. Change one setting so that the ventilator answers the child's efforts. The exercise completes after about 20 seconds with no more than one missed effort.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'simv_prvc', phys: { drive: 0.4, sedation: 0.1 }, settings: { trig: 3 } }),
+      check: (a) => a.eng.set.trig <= 1.5 && H.dys(a, ['missed'], 20) <= 1 && H.dys(a, ['trig'], 20) >= 4,
+      hint: 'Open the arrow at the right end of the settings bar and lower Trigger (flow) to about 0.4–0.5 L/min. A smaller number is more sensitive.',
+      success: 'The efforts now get breaths. If they had not, the next suspects would be trapped gas (the child must overcome auto-PEEP first), weakness or heavy sedation.' },
+    { type: 'demo', ov: { annotate: true, pmus: true }, html: `<p><b>One effort, two breaths.</b> This infant is in pressure support with a strong drive. The breath stops while the child is still breathing in (early cycling), so the ongoing effort triggers a second breath at once: <b>double triggering</b>.</p><p>Why it matters: the second volume can land on top of the first, so the lung may receive far more than the VT you set. That can undo lung protection.</p><p>Look for two breaths with almost no expiration between them.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'ps_cpap', phys: { drive: 0.9, sedation: 0 }, settings: { cycle: 70 } }) },
+    { type: 'task', ov: { annotate: true, pmus: true }, html: `<p><b>Exercise 2.</b> Let the breath last as long as the child's effort. The exercise completes after about 20 seconds with no double triggering.</p><p class="muted">Cycle-off is the percentage of peak flow at which a supported breath ends. On this screen it is called <b>End insp.</b> Here it is 70%.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'ps_cpap', phys: { drive: 0.9, sedation: 0 }, settings: { cycle: 70 } }),
+      check: (a) => H.dys(a, ['double', 'early'], 20) === 0 && H.dys(a, ['trig'], 20) >= 5 && a.eng.mode === 'ps_cpap' && a.eng.set.ps >= 5,
+      hint: 'Lower End insp. (cycle-off) to about 25–30%. A lower percentage means the breath runs longer. In a time-cycled breath, the matching change is a longer Ti.',
+      success: 'The breath now ends when the effort ends. Still ask why the drive is so high: pain, fever, hypercapnia, acidosis, low output or too little support.' },
+    { type: 'task', ov: { annotate: true, pmus: true }, html: `<p><b>Exercise 3.</b> A 6-year-old with bronchospasm, in pressure support. The breaths run on long after the effort ends, so there is little time to breathe out. Gas stays in the chest, and the next efforts are missed. The trigger is already sensitive.</p><p>Fix the timing so that late cycling stops and no more than one effort is missed in about 20 seconds.</p>`,
+      setup: (a) => a.loadCase({ preset: 'child', mode: 'ps_cpap', phys: { Rfactor: 5, drive: 0.3, sedation: 0.1 }, settings: { ps: 16, cycle: 5 } }),
+      check: (a) => H.dys(a, ['late'], 20) === 0 && H.dys(a, ['missed'], 20) <= 1 && H.dys(a, ['trig'], 20) >= 5 && a.eng.mode === 'ps_cpap' && a.eng.set.ps >= 8,
+      hint: 'This is the opposite of exercise 2: the breath must end sooner. Raise End insp. (cycle-off) to about 40–45%.',
+      success: 'Same knob, opposite direction. With high resistance, inspiratory flow falls slowly, so a low cycle-off percentage is reached late. Ending the breath sooner gave the lung time to empty, and the missed efforts went away without touching the trigger. Treat the bronchospasm too.' },
+    { type: 'demo', ov: { annotate: true, pmus: true }, html: `<p><b>Reverse triggering: the machine goes first.</b> This child is sedated and not starting breaths. A mandatory breath inflates the lungs, and <i>then</i> the diaphragm contracts in response. The effort starts late, during the breath.</p><p>If that effort outlasts the breath, it triggers another one on top: <b>breath stacking</b>. In a study of children with acute respiratory distress syndrome, reverse triggering was found in 41.6% of patients, and about 26.5% of those breaths stacked (<a href="https://doi.org/10.1513/AnnalsATS.202008-1072OC" target="_blank" rel="noopener">Shimatani 2021</a>, found through PubMed).</p>
+      <p><b>How to tell it from double triggering:</b> look at the first breath of the pair. In reverse triggering it is a <i>mandatory</i> breath that the child did not start. In double triggering the child started it.</p><p>It is easy to miss, because a sedated child looks comfortable. Without an effort signal (Edi or esophageal pressure) you can suspect it, but it is hard to prove.</p>`,
+      setup: (a) => a.loadCase({ preset: 'child', mode: 'simv_pc', phys: { drive: 0.12, sedation: 0.7, revTrig: 0.8 }, settings: { rate: 24 } }) },
+    { type: 'quiz', ov: { annotate: false, pmus: false }, setup: (a) => a.loadCase({ preset: 'child', mode: 'simv_pc', phys: { drive: 0.12, sedation: 0.75, revTrig: 0.9 }, settings: { rate: 28 } }), q: 'Now without labels. This child is deeply sedated, with a set rate of 28, but the ventilator counts many more breaths. They often come in pairs, and the first of each pair is a mandatory breath. Best explanation?', o: ['Double triggering from a high respiratory drive', 'Reverse triggering with breath stacking', 'Auto-triggering from a leak', 'Late cycling'], a: 1, e: 'The machine breath comes first and the effort follows it. High drive is unlikely in a deeply sedated child, and auto-triggered breaths would not be locked to the mandatory ones.' },
+    { type: 'quiz', q: 'What is the best next step for that child?', o: ['Deepen sedation, because the child is fighting the ventilator', 'Raise the set rate to take over the breathing', 'Check the stacked tidal volume and plateau pressure, then review set rate and sedation depth with the intensivist and RT', 'Ignore it, because the child looks comfortable'], a: 2, e: 'More sedation may not stop it, because reverse triggering is seen in sedated patients. The options (a different set rate, lighter sedation so the child triggers, or short-term neuromuscular blockade when stacking threatens a badly injured lung) are team decisions.' },
+    { type: 'task', ov: { annotate: false, pmus: true }, html: `<p><b>Exercise 4, with less help.</b> This sedated infant has an uncuffed tube. The ventilator is counting more than 60 breaths a minute, but the chest shows about half that many efforts. The labels are off; the effort line is still on.</p><p>Find the reason and get the extra breaths to stop, without causing missed efforts.</p>`,
+      setup: (a) => a.loadCase({ preset: 'infant', mode: 'ps_cpap', phys: { leak: 0.45, leakComp: false, sedation: 0.6 }, settings: { trig: 0.3 } }),
+      check: (a) => H.dys(a, ['auto'], 20) <= 1 && H.dys(a, ['missed'], 20) <= 1 && H.dys(a, ['trig'], 20) >= 5,
+      hint: 'Compare VTi with VTe. The leak pulls flow through the circuit, and the ventilator reads it as an effort. Turn on leak compensation in Setup, or make the trigger less sensitive (about 2 L/min) in small steps.',
+      success: 'That was auto-triggering. At the bedside, look for the source first: a leak, water moving in the circuit, or strong cardiac pulsations. Do not mistake it for tachypnea and sedate the child.' },
+    { type: 'quiz', ov: { annotate: false, pmus: false }, setup: (a) => a.loadCase({ preset: 'child', mode: 'ps_cpap', phys: { Rfactor: 6, drive: 0.3, sedation: 0.1 }, settings: { ps: 18, cycle: 5 } }), q: 'A new patient, no labels. You count about 24 efforts a minute at the bedside, but the ventilator counts about 15. Each supported breath is long, and small flow notches appear during expiration. The trigger is 0.8 L/min. What fits best?', o: ['The trigger is not sensitive enough, so lower it', 'Late cycling with trapped gas is causing missed efforts, so shorten the breath and treat the resistance', 'Auto-triggering, so make the trigger less sensitive', 'Reverse triggering, so review the set rate'], a: 1, e: 'The long breaths are the clue. The trigger is already sensitive for this size, but each effort must first overcome the trapped gas. Lowering the trigger further would invite auto-triggering.' },
+    { type: 'quiz', q: 'A 5 kg infant after a stage 1 palliation is suddenly agitated, double triggering, with HR 185 and falling SpO2. What comes first?', o: ['Give a neuromuscular blocker', 'Lower the cycle-off percentage', 'Assess the child and airway: tube position, secretions, breath sounds, circuit, EtCO2 and perfusion, and call for help', 'Switch the mode'], a: 2, e: 'New dyssynchrony can be the first sign of a blocked or displaced tube, pneumothorax, low output or pain. Make the child safe, find the cause, and then match the settings.' },
+    { type: 'read', html: `<p><b>Bedside summary</b></p><table class="mini"><tr><th>Pattern</th><th>What you see</th><th>Look for, then consider</th></tr>
+      <tr><td>Missed effort</td><td>Chest moves, notch in expiratory flow, no breath</td><td>Trigger too insensitive; trapped gas; weakness; deep sedation</td></tr>
+      <tr><td>Double triggering</td><td>Two breaths, almost no expiration between, first one started by the child</td><td>High drive (pain, fever, CO2, acidosis); breath too short: longer Ti or lower cycle-off %</td></tr>
+      <tr><td>Reverse triggering</td><td>Effort begins after a mandatory breath; may stack</td><td>Stacked VT; set rate and sedation depth, with the team</td></tr>
+      <tr><td>Early cycling</td><td>Breath ends while the child still pulls</td><td>Longer Ti or lower cycle-off %</td></tr>
+      <tr><td>Late cycling</td><td>Breath runs on after the effort; may bump up at the end</td><td>Higher cycle-off % or shorter Ti; treat resistance; check the leak</td></tr>
+      <tr><td>Auto-triggering</td><td>Fast, regular breaths with no effort</td><td>Leak, water in the circuit, cardiac pulsations; then a less sensitive trigger</td></tr></table>
+      <p><b>Every time:</b> child first, then circuit, then settings. Change one thing, watch for a minute, and recheck VT and pressures. More sedation is not the default answer. An Edi signal shows the effort directly, and NAVA uses it to start and end the breath (Module 2).</p>
+      <p><b>Take it to rounds.</b> On your next ventilated patient, count chest efforts for 30 seconds, compare with the ventilator's rate, and tell your preceptor which of the three questions, if any, has the answer "no".</p>
+      <p class="muted" style="font-size:12px">Simulator limits: how often reverse triggering happens and how strong each effort is are teaching values, not predictions. Flow starvation in volume control is not shown, because this ventilator has no volume control mode. Sources (PubMed): Blokpoel RG et al., Pediatr Crit Care Med 2016; Shimatani T et al., Ann Am Thorac Soc 2021. Lung-protective limits: PALICC-2, 2023. <b>Draft: awaiting RT and intensivist review.</b></p>` }
   ] },
   { id: 'L7', title: 'Arterial blood gas interpretation', steps: [
     { type: 'read', html: `<p>Read the ABG in order: <b>pH</b> (acidemia &lt; 7.35, alkalemia &gt; 7.45) → <b>PaCO2</b> (respiratory) → <b>HCO3/BE</b> (metabolic) → which explains the pH → is the other compensating? Acute respiratory change shifts HCO3 by roughly 1 mEq/L per 10 mmHg CO2; chronic renal compensation takes days.</p><p>PaCO2 is set by alveolar ventilation. <b>EtCO2</b> is usually lower than PaCO2 and the gap widens with dead space, low cardiac output, low pulmonary blood flow (Glenn), or V/Q mismatch — so do not titrate to EtCO2 alone.</p><p>Metabolic acidosis from low cardiac output (high lactate) is not fixed by hyperventilation; treat the cause, while recognizing that a patient may need ventilation that matches higher CO2 production or compensates acutely.</p>` },
@@ -1735,7 +1823,7 @@ const SCENARIOS = [
 const VARIANT = (typeof window !== 'undefined' && window.CVL_VARIANT) || 'teach';
 const VARIANT_INFO = {
   teach: { title: 'Ventilation Lab: Teach', sub: 'Instructor-led teaching with full control of ventilator and patient. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Teach — CICU Ventilation Lab' },
-  learn: { title: 'Ventilation Lab: Learn', sub: 'Eleven self-paced modules on the live simulator. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Learn — CICU Ventilation Lab' },
+  learn: { title: 'Ventilation Lab: Learn', sub: 'Twelve self-paced modules on the live simulator. Independent approximation of a Servo-u–style ventilator; not a Getinge product or a medical device.', doc: 'Learn — CICU Ventilation Lab' },
   check: { title: 'Ventilation Lab: Check-off', sub: 'Blinded APP competency cases with scoring, instructor validation and transcripts. Independent approximation; not a Getinge product or a medical device.', doc: 'Check-off — CICU Ventilation Lab' }
 };
 /* =====================================================================
@@ -2106,7 +2194,9 @@ function drawWaves() {
         if (a.t < t0 + (sweep ? gap : 0) || a.t > tEnd) continue;
         const xx = xOf(a.t);
         if (App.overlays.annotate && a.kind === 'missed') { x.fillStyle = '#FFB86B'; x.fillText('missed effort', xx + 2 * d, y1 - 4 * d); x.fillRect(xx, y1 - 12 * d, 1.5 * d, 12 * d); }
-        if (App.overlays.annotate && a.kind === 'double') { x.fillStyle = '#FFB86B'; x.fillText('double trigger', xx + 2 * d, y0 + 24 * d); }
+        if (App.overlays.annotate && a.kind === 'double') { x.fillStyle = '#FFB86B'; x.fillText('double trigger', xx + 2 * d, y0 + 36 * d); }
+        const dl = { reverse: 'reverse-triggered effort', stack: 'stacked breath', early: 'ends early', late: 'ends late', auto: 'auto-trigger' }[a.kind];
+        if (App.overlays.annotate && dl) { x.fillStyle = '#FFB86B'; x.fillText(dl, xx + 2 * d, a.kind === 'reverse' ? y1 - 4 * d : y0 + (a.kind === 'early' || a.kind === 'late' ? 50 : 36) * d); }
       }
       if (App.overlays.annotate) annotateBreaths(x, xOf, y0, t0 + (sweep ? gap : 0), tEnd, d);
     }
@@ -3034,6 +3124,7 @@ const COMPLICATIONS = [
   { id: 'mainstem', label: 'Right mainstem intubation', on: p => p.mainstem, set: (a, on) => { a.eng.phys.mainstem = on; } },
   { id: 'effort', label: 'Increased respiratory effort', on: p => p.drive >= 0.8 && p.sedation < 0.15, set: (a, on) => { const p = a.eng.phys, c = a.caseCfg.phys; p.drive = on ? 0.85 : c.drive; p.sedation = on ? 0.05 : c.sedation; } },
   { id: 'apnea', label: 'Excessive sedation / apnea', on: p => p.sedation >= 0.95, set: (a, on) => { const p = a.eng.phys, c = a.caseCfg.phys; p.sedation = on ? 1 : c.sedation; p.drive = on ? 0.1 : c.drive; } },
+  { id: 'revtrig', label: 'Reverse triggering (sedated)', on: p => p.revTrig > 0, set: (a, on) => { const p = a.eng.phys, c = a.caseCfg.phys; p.revTrig = on ? 0.8 : (c.revTrig || 0); p.sedation = on ? 0.75 : c.sedation; p.drive = on ? 0.12 : c.drive; } },
   { id: 'ptx', label: 'Pneumothorax', on: p => p.ptx === 1, set: (a, on) => { a.eng.phys.ptx = on ? 1 : 0; } },
   { id: 'tptx', label: 'Tension pneumothorax', on: p => p.ptx === 2, set: (a, on) => { a.eng.phys.ptx = on ? 2 : 0; } },
   { id: 'edema', label: 'Pulmonary edema', on: p => p.edema >= 0.4, set: (a, on) => a.ramp('edema', on ? 0.55 : a.caseCfg.phys.edema, 40) },
@@ -3076,7 +3167,7 @@ function renderInstructor() {
     <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="iClear">Clear all complications</button>${VARIANT === 'teach' ? '<button class="btn" id="iBlind">Hide causes from trainee</button>' : ''}</div></div>
   <div class="card"><h3>Teaching overlays</h3>
     <label class="tog"><input type="checkbox" data-o="labels" ${App.overlays.labels ? 'checked' : ''}> Label each breath with its peak pressure and VT</label>
-    <label class="tog"><input type="checkbox" data-o="annotate" ${App.overlays.annotate ? 'checked' : ''}> Annotate waveforms (breath types, missed efforts, trapping, leak)</label>
+    <label class="tog"><input type="checkbox" data-o="annotate" ${App.overlays.annotate ? 'checked' : ''}> Annotate waveforms (breath types, dyssynchrony, trapping, leak)</label>
     <label class="tog"><input type="checkbox" data-o="pmus" ${App.overlays.pmus ? 'checked' : ''}> Show patient effort (Pmus, dashed)</label>
     <label class="tog"><input type="checkbox" data-o="expect" ${App.overlays.expect ? 'checked' : ''}> Show expected response after each change</label>
     <label class="tog"><input type="checkbox" data-o="calcs" ${App.overlays.calcs ? 'checked' : ''}> Show calculations (Bedside tab)</label>
@@ -3086,7 +3177,7 @@ function renderInstructor() {
   $$('#tp-instr input[type=range]').forEach(r => r.oninput = () => { const k = r.dataset.k; e.phys[k] = +r.value; App.ramps = App.ramps.filter(x => x.key !== k); r.nextElementSibling.textContent = fmt(+r.value, PHYS_SLIDERS.find(s => s[0] === k)[5]); e.updateMechanics(); });
   $$('#tp-instr [data-c]').forEach(b => b.onclick = () => { const c = COMPLICATIONS.find(x => x.id === b.dataset.c); const on = b.getAttribute('aria-pressed') !== 'true'; c.set(App, on); App.compOn[c.id] = on; b.setAttribute('aria-pressed', on); App.addFeed((on ? 'Instructor introduced: ' : 'Instructor cleared: ') + c.label, 'ev'); e.updateMechanics(); setTimeout(syncInstructor, 300); });
   $$('#tp-instr [data-o]').forEach(c => c.onchange = () => { App.overlays[c.dataset.o] = c.checked; if (c.dataset.o === 'calcs') renderBedside(); });
-  $('#iClear').onclick = () => { const c = App.caseCfg.phys; ['Cfactor', 'Rfactor', 'leak', 'obstruction', 'edema', 'atel', 'drive', 'sedation', 'reserve', 'lvf', 'rvf', 'pvReact', 'pvrBase', 'pfo'].forEach(k => e.phys[k] = c[k]); Object.assign(e.phys, { disconnected: false, extubated: false, mainstem: false, ptx: 0, stim: 0, ediPos: 0, obstruction: 0, tamp: 0, rhythm: 'sinus', jetRate: null }); App.ramps = []; App.compOn = {}; e.updateMechanics(); App.addFeed('Instructor cleared all complications', 'ev'); renderInstructor(); };
+  $('#iClear').onclick = () => { const c = App.caseCfg.phys; ['Cfactor', 'Rfactor', 'leak', 'obstruction', 'edema', 'atel', 'drive', 'sedation', 'reserve', 'lvf', 'rvf', 'pvReact', 'pvrBase', 'pfo', 'revTrig'].forEach(k => e.phys[k] = c[k]); Object.assign(e.phys, { disconnected: false, extubated: false, mainstem: false, ptx: 0, stim: 0, ediPos: 0, obstruction: 0, tamp: 0, rhythm: 'sinus', jetRate: null }); App.ramps = []; App.compOn = {}; e.updateMechanics(); App.addFeed('Instructor cleared all complications', 'ev'); renderInstructor(); };
   if ($('#iBlind')) $('#iBlind').onclick = () => { App.blind = true; renderInstructor(); App.toast('Instructor panel hidden'); };
   $('#iApply').onclick = () => {
     const pk = $('#iPreset').value, wt = +$('#iWt').value || PRESETS[pk].wt;
@@ -3131,11 +3222,19 @@ function renderLessonList() {
   $$('#tp-case [data-l]').forEach(b => b.onclick = () => startLesson(+b.dataset.l));
 }
 function startLesson(i) { App.lesson = { i, step: 0, answers: {}, taskDone: false, entered: -1 }; App.flashStatus('Module ' + (i + 1) + ': ' + LESSONS[i].title); renderLesson(); }
+// a step may set the teaching overlays it needs; the learner's own choices come back afterwards
+function lessonOverlays(ov) {
+  if (App.ovBefore) { Object.assign(App.overlays, App.ovBefore); App.ovBefore = null; }
+  if (ov) { App.ovBefore = {}; for (const k in ov) App.ovBefore[k] = App.overlays[k]; Object.assign(App.overlays, ov); }
+  if (!$('#tp-instr').hidden) renderInstructor();
+}
 function enterStep() {
   const L = LESSONS[App.lesson.i], st = L.steps[App.lesson.step];
   if (App.lesson.entered === App.lesson.step) return;
   App.lesson.entered = App.lesson.step; App.lesson.taskDone = false;
+  lessonOverlays(st.ov);
   if (st.setup) { st.setup(App); App.scn = null; renderBedside(); }
+  App.lesson.t0 = App.eng.t;
 }
 function renderLesson() {
   const ls = App.lesson; if (!ls) return renderLessonList();
@@ -3150,7 +3249,7 @@ function renderLesson() {
   const canNext = st.type === 'quiz' ? ls.answers[ls.step] != null : st.type === 'task' ? ls.taskDone : true;
   $('#tp-case').innerHTML = `<div class="card lesson"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3>Module ${ls.i + 1}: ${esc(L.title)}</h3><button class="btn small" id="lsBack">All modules</button></div><div class="steps">${bar}</div><div class="muted">${label} — step ${ls.step + 1} of ${L.steps.length}</div>${inner}
   <div style="display:flex;justify-content:space-between;margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn" id="lsPrev" ${ls.step === 0 ? 'disabled' : ''}>Back</button>${st.type === 'task' && !ls.taskDone ? '<button class="btn" id="lsSkip">Skip exercise</button>' : ''}<button class="btn primary" id="lsNext" ${canNext ? '' : 'disabled'}>${last ? 'Finish module' : 'Next'}</button></div></div>`;
-  $('#lsBack').onclick = () => { App.lesson = null; renderLessonList(); };
+  $('#lsBack').onclick = () => { lessonOverlays(); App.lesson = null; renderLessonList(); };
   $('#lsPrev').onclick = () => { ls.step--; renderLesson(); };
   $('#lsNext').onclick = () => { if (last) finishLesson(); else { ls.step++; renderLesson(); } };
   const sk = $('#lsSkip'); if (sk) sk.onclick = () => { ls.skipped = (ls.skipped || 0) + 1; ls.step++; renderLesson(); };
@@ -3159,6 +3258,7 @@ function renderLesson() {
   $$('#tp-case input[name=lq]').forEach(r => r.onchange = () => { ls.answers[ls.step] = +r.value; renderLesson(); });
 }
 function finishLesson() {
+  lessonOverlays();
   const ls = App.lesson, L = LESSONS[ls.i];
   const qs = L.steps.map((s, j) => [s, j]).filter(([s]) => s.type === 'quiz');
   const right = qs.filter(([s, j]) => ls.answers[j] === s.a).length;
